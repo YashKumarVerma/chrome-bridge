@@ -162,6 +162,10 @@ function loginFiller(name) {
       const { otp } = await ask("otp");
       set(document.querySelector('input[name="2fa"]'), otp);
       setTimeout(() => document.querySelector('input[name="2fa"]') && ask("failed"), 20000);
+    } else if (!done.has("goRegister") && visible('[data-test-id="notNowBtn"]')) {
+      // JumpCloud Go device-registration prompt after login (step=goRegister): skip it.
+      done.add("goRegister");
+      click('[data-test-id="notNowBtn"]');
     } else if (!done.has("mfa") && document.querySelector('[data-test-id="UserLogin__MfaChooser__MfaButtons__totp"]')) {
       done.add("mfa");
       click('[data-test-id="UserLogin__MfaChooser__MfaButtons__totp"]');
@@ -195,14 +199,6 @@ chrome.webNavigation.onBeforeNavigate.addListener(async ({ tabId, frameId, url }
   await chrome.storage.session.set({ lastNav: { ...lastNav, [tabId]: url } });
 });
 
-const nextHost = (url) => {
-  try {
-    return new URL(new URL(url).searchParams.get("next"), url).hostname;
-  } catch {
-    return "";
-  }
-};
-
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== "complete" && !info.url) return;
   const { logins = [] } = await chrome.storage.local.get("logins");
@@ -218,11 +214,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
     if (Date.now() - r.at < 600000) return chrome.tabs.update(tabId, { url: r.url });
   }
   if (info.status === "complete") {
-    const c = logins.flatMap((l) => l.confirm || []).find((c) => tab.url?.startsWith(c.match) && nextHost(tab.url) === c.next_host);
-    if (c) {
-      return chrome.scripting
-        .executeScript({ target: { tabId }, func: (sel) => document.querySelector(sel)?.click(), args: [c.click] })
-        .catch((e) => console.warn(e));
+    const next = new URL(tab.url).searchParams.get("next");
+    // Same as clicking Confirm (the page just sets location to `next`), without depending on its DOM or scripts.
+    if (next && logins.some((l) => (l.confirm || []).some((m) => tab.url.startsWith(m)))) {
+      return chrome.tabs.update(tabId, { url: new URL(next, tab.url).href });
     }
   }
   const l = await loginFor(tab.url);
