@@ -138,6 +138,24 @@ function loginFiller(name) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const click = (sel) => setTimeout(() => document.querySelector(sel)?.click(), 300);
+  // The Login button stays disabled while JumpCloud runs its device check ("Validating your device"),
+  // so a single delayed click is lost: wait until it's clickable. Chrome's saved-password autofill is
+  // invisible to page JS until a user gesture, so el.value can't tell us it's there: always wipe and
+  // re-fill right before our click.
+  const fill = (el, v) => (set(el, ""), set(el, v));
+  const submit = (el, v) => {
+    fill(el, v);
+    const t0 = Date.now();
+    const t = setInterval(() => {
+      const btn = visible('[data-automation="loginButton"]');
+      const busy = !btn || btn.disabled || visible('[data-test-id="durtDeviceValidatingPanel"]');
+      if (!el.isConnected || Date.now() - t0 > 20000) return clearInterval(t);
+      if (busy) return;
+      clearInterval(t);
+      fill(el, v);
+      btn.click();
+    }, 250);
+  };
   const step = async () => {
     if (!done.has("otp") && document.querySelector('input[name="2fa"]')) {
       done.add("otp");
@@ -150,18 +168,11 @@ function loginFiller(name) {
     } else if (!done.has("password") && visible('input[name="password"]')) {
       done.add("password");
       const { password } = await ask("creds");
-      const el = visible('input[name="password"]');
-      set(el, password);
-      // Chrome's saved-password autofill can overwrite the field before the click; re-assert it.
-      setTimeout(() => {
-        if (el.value !== password) set(el, password);
-        document.querySelector('[data-automation="loginButton"]')?.click();
-      }, 300);
+      submit(visible('input[name="password"]'), password);
     } else if (!done.has("email") && visible('input[name="email"]')) {
       done.add("email");
       const { email } = await ask("creds");
-      set(visible('input[name="email"]'), email);
-      click('[data-automation="loginButton"]');
+      submit(visible('input[name="email"]'), email);
     }
   };
   const t = setInterval(() => step().catch(() => {}), 700);
